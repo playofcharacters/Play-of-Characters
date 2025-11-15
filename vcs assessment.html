@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>The Play of Character</title>
+
+  <!-- Tailwind (CDN ok for testing), Chart.js, Supabase UMD -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@3.7.1/dist/chart.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap');
+    body { font-family: 'Inter', sans-serif; }
+    .chart-container { position: relative; width: 100%; max-width: 680px; margin: 0 auto; height: 360px; max-height:50vh; }
+    .card:focus { outline: 3px solid rgba(14,165,233,0.25); outline-offset: 2px; }
+    .modal-backdrop { background: rgba(2,6,23,0.6); }
+    .option-btn.selected { border-color: rgba(3,105,161,1); background: rgba(14,165,233,0.08); }
+  </style>
+</head>
+<body class="bg-sky-50 text-sky-900 flex flex-col md:flex-row min-h-screen">
+
+  <!-- Sidebar -->
+  <nav class="w-full md:w-64 bg-white shadow-lg md:min-h-screen p-4">
+    <h1 class="text-2xl font-bold text-blue-700 border-b border-blue-200 pb-2 mb-4">The Play of Character</h1>
+    <ul class="space-y-2" id="virtue-nav">
+      <li><button data-view="dashboard" class="nav-link w-full text-left p-2 rounded-lg text-sky-700 font-semibold">📊 Dashboard</button></li>
+      <li><button data-view="WISDOM" class="nav-link w-full text-left p-2 rounded-lg text-sky-700 font-semibold">🧠 Wisdom</button></li>
+      <li><button data-view="COURAGE" class="nav-link w-full text-left p-2 rounded-lg text-sky-700 font-semibold">🛡️ Courage</button></li>
+      <li><button data-view="HUMANITY" class="nav-link w-full text-left p-2 rounded-lg text-sky-700 font-semibold">🤝 Humanity</button></li>
+      <li><button data-view="JUSTICE" class="nav-link w-full text-left p-2 rounded-lg text-sky-700 font-semibold">⚖️ Justice</button></li>
+      <li><button data-view="TEMPERANCE" class="nav-link w-full text-left p-2 rounded-lg text-sky-700 font-semibold">🌱 Temperance</button></li>
+      <li><button data-view="TRANSCENDENCE" class="nav-link w-full text-left p-2 rounded-lg text-sky-700 font-semibold">✨ Transcendence</button></li>
+    </ul>
+  </nav>
+
+  <!-- Main -->
+  <main id="content-area" class="flex-1 p-6 md:p-10"></main>
+
+  <!-- Login Modal -->
+  <div id="login-modal" class="fixed inset-0 hidden items-center justify-center z-50">
+    <div class="modal-backdrop absolute inset-0"></div>
+    <div class="relative bg-white rounded-lg shadow-lg w-full max-w-md mx-4 p-6 z-10">
+      <h2 class="text-xl font-semibold text-blue-800 mb-2">Sign in to start assessment</h2>
+      <p class="text-sm text-sky-600 mb-4">Name is required (will be converted to UPPERCASE) and Enrollment Number are needed to begin.</p>
+      <form id="login-form" class="space-y-3" autocomplete="off">
+        <div><label class="block text-sm text-sky-700">Name (required)</label><input id="login-name" name="name" type="text" required class="mt-1 block w-full rounded-md border-sky-200 shadow-sm" /></div>
+        <div><label class="block text-sm text-sky-700">Enrollment Number (required)</label><input id="login-enroll" name="enroll" type="text" required class="mt-1 block w-full rounded-md border-sky-200 shadow-sm" /></div>
+        <div class="flex items-center justify-between">
+          <button type="submit" class="bg-blue-600 text-white px-4 py-2 rounded-md">Sign in</button>
+          <button type="button" id="login-cancel" class="text-sm text-sky-600">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+<script>
+/* ================= Helpers ================= */
+function uuidv4(){ return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,function(c){const r=Math.random()*16|0;const v=c=='x'?r:(r&0x3|0x8);return v.toString(16);});}
+function escapeHtml(text){ return String(text||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function escapeCsvCell(s){ if (s===null||s===undefined) return ''; s=String(s); if (s.includes('"')||s.includes(',')||s.includes('\n')) return '"' + s.replace(/"/g,'""') + '"'; return s; }
+
+/* ================= Assessment data (modified per your requests) ================= */
+const ASSESSMENT_FRAMEWORK = {
+  VIRTUES: {
+    WISDOM: { strengths: ["CREATIVITY","CURIOSITY","JUDGMENT","LOVE OF LEARNING","PERSPECTIVE"], count: 5 },
+    COURAGE: { strengths: ["BRAVERY","PERSEVERANCE","HONESTY","ZEST"], count: 4 },
+    HUMANITY: { strengths: ["LOVE","KINDNESS","SOCIAL INTELLIGENCE"], count: 3 },
+    JUSTICE: { strengths: ["TEAMWORK","FAIRNESS","LEADERSHIP"], count: 3 },
+    TEMPERANCE: { strengths: ["FORGIVENESS","HUMILITY","PRUDENCE","SELF-REGULATION"], count: 4 },
+    TRANSCENDENCE: { strengths: ["APPRECIATION OF BEAUTY AND EXCELLENCE","GRATITUDE","HOPE","HUMOR","SPIRITUALITY"], count: 5 }
+  },
+  STRENGTHS: {
+    "CREATIVITY": { task:{name:"The Invention Challenge", prompt:"You need to solve a simple, common problem (e.g., carrying many books). Which approach do you start with?", options:["Quickly combine two existing objects (e.g., straps and a shelf).","Spend time brainstorming unique, unusual concepts first."] }, questions:["I enjoy creating things that are new and different.","I see myself as a very creative person.","I often figure out different ways of doing things.","I always like to do things in different ways."] },
+    "CURIOSITY": { task:{name:"The Strange Link", prompt:"You are researching a school topic and see an intriguing, non-essential hyperlink to an unusual piece of history. Do you click it?", options:["Yes, immediately explore the strange link.","No, strictly stick to the task at hand."] }, questions:["I do not have many questions.","I am curious about how things work.","I frequently ask questions.","I am always full of questions."] },
+    "JUDGMENT": { task:{name:"The Debate Scenario", prompt:"Your friend wants you to join an online argument. What do you do first?", options:["Read all existing comments and verify sources before typing anything.","Type a strong opinion right away to support your friend."] }, questions:["I consider the positives and negatives of every option when I am making a decision.","I carefully think about the opinions of others before I make a decision.","I wait until I have all the facts before I make a decision.","I think about all my choices before I make a decision"] },
+    "LOVE OF LEARNING": { task:{name:"The Skill Builder", prompt:"You finish a basic online course. The next module is labeled 'Optional Expert Theory'. Do you proceed?", options:["Start Next Lesson (Advanced Topic).","Stop the course; I learned enough for now."] }, questions:["If there is a chance to learn something new, I jump right in.","I get excited when I see there is something new to learn.","I love learning about how to do different things.","When I want to learn something, I try to find out everything about it."] },
+    "PERSPECTIVE": { task:{name:"The Advice Column", prompt:"A friend is extremely upset over a cancelled minor event. Your advice focuses on:", options:["Immediate solutions to fix the small problem.","Reminding them of all the good things they still have going on."] }, questions:["I am good at giving other people advice.","I am known for being a wise person.","People come to me for advice.","I see the big picture."] },
+
+    "BRAVERY": { task:{name:"The Public Stand", prompt:"You see someone being treated unfairly, but speaking up means risking social exclusion from your friend group. Do you speak up?", options:["Speak up for fairness, despite the social risk.","Stay quiet to protect your social standing."] }, questions:["When someone is getting bullied, I do not stick up for them.","When someone is being treated unfairly, I stick up for them.","I am a brave person.","I am scared of many things."] },
+    "PERSEVERANCE": { task:{name:"The Unsolved Puzzle", prompt:"You've been stuck on a hard logic puzzle for 45 minutes. You are allowed one skip. Do you skip it?", options:["Keep Going (Refuse the skip option).","Skip it; this is taking too long."] }, questions:["I finish what I start.","I do not give up easily.","If I start a project, I always finish it.","I am a hard worker."] },
+    "HONESTY": { task:{name:"The Vending Machine", prompt:"You receive INR 50 extra in change. What is your action?", options:["Keep the extra INR 50.","Seek out an adult to return the extra amount."] }, questions:["I always tell the truth.","I am an honest person.","I am a genuine person.","I do not lie to get out of trouble."] },
+    "ZEST": { task:{name:"The Morning Routine", prompt:"It's a cloudy Monday. Which response describes your typical approach to starting the school day?", options:["I feel energized and excited to see what the day brings.","I feel low-energy and wish I could stay home."] }, questions:["I get tired and bored with life easily.","I always feel tired.","I usually do not have a lot of energy.","I think that life is very exciting."] },
+
+    "LOVE": { task:{name:"The Priority List", prompt:"You have 30 minutes free. Do you choose to use the time to call a distant relative or play a new video game?", options:["Call the distant relative to connect.","Play the new video game for personal fun."] }, questions:["I feel loved.","I love my family members no matter what they do.","Even when my family members and I fight, I still love them.","I am thankful for those who love me."] },
+    "KINDNESS": { task:{name:"The Digital Favor", prompt:"A peer needs help with a simple, time-consuming digital task (no personal data involved). Do you click: 'Do it for them' or 'Show them how to do it'?", options:["Do the task quickly for them to save them time.","Help them by showing them how, so they learn."] }, questions:["I don't help others if they don't ask.","I am always kind to other people.","I do whatever I can when I see people who are in need.","I do kind things for people on my own without being told."] },
+    "SOCIAL INTELLIGENCE": { task:{name:"The Subtext", prompt:"A teammate says, 'I'm fine' after a loss, but their body language is closed off. You infer they are:", options:["Fine, and respect their short answer.","Clearly upset, and follow up privately."] }, questions:["I can tell when people are sad.","I am good at figuring out what people are feeling.","I can tell when people are happy.","I understand what makes people tick."] },
+
+    "TEAMWORK": { task:{name:"The Shared Document", prompt:"Your group partner misses a deadline. Your response is:", options:["'I will cover the work, no problem.'","'We need to talk about why this happened before I cover it.'"] }, questions:["If my group does not use my idea, I will not help.","I work really well with a group.","I listen carefully to other group members when our team is making a decision.","I am very cooperative when I work in groups.","I respect the opinions of my teammates, even when I disagree.","I am a very loyal member of my group."] },
+    "FAIRNESS": { task:{name:"The Prize Split", prompt:"You did 70% of the work on an INR 100 prize. Choose the option you believe is the fairest.", options:["Split it 50/50 (INR 50 each).","Split it 70/30 (INR 70 for you, INR 30 for your teammate)."] }, questions:["I only help people I know, even if it's not fair to others.","I am mean to people I do not like.","I am only fair to people who are nice to me.","If I like someone in a group, I let them get away with things."] },
+    "LEADERSHIP": { task:{name:"The Group Direction", prompt:"Your group is stuck on planning. Do you wait for the teacher to intervene, or suggest a clear next step?", options:["Wait for the teacher/leader to intervene.","Propose a clear, organized next step for the group to vote on."] }, questions:["I am good at organizing group activities and making them happen.","Others want me in charge when a group project needs to be done.","People look up to me as a leader and they give me their trust.","I am good at leading a group to get the job done."] },
+
+    "FORGIVENESS": { task:{name:"The Minor Conflict", prompt:"A classmate bumps you and spills your drink, then immediately apologizes. Do you accept apology and move on or tell them to be more careful?", options:["Accept apology and move on.","Tell them to be more careful, as they were careless."] }, questions:["I can still be friends with people who were mean to me, if they apologize.","If someone hurts me, but they say they're sorry, I forgive them.","I am a forgiving person.","When someone apologizes, I give them a second chance."] },
+    "HUMILITY": { task:{name:"The Public Credit", prompt:"After winning an award, a reporter asks how you did it. Do you credit the team or focus on your individual effort?", options:["Credit the team first and emphasize shared effort.","Focus primarily on your unique, individual contribution."] }, questions:["I think that I am always right.","If I am good at something, I make sure to show everyone.","If I have done something good, I tell everyone about it.","I like to show off the talents I have."] },
+    "PRUDENCE": { task:{name:"The Future Risk", prompt:"You are offered a fun, quick opportunity with a low, but real, chance of failure/embarrassment. Do you participate immediately or research the potential outcome first?", options:["Participate immediately (risk it for fun).","Research the potential outcome first (plan ahead)."] }, questions:["I often find myself doing things that I know I shouldn't be doing.","I am very careful at whatever I do.","I think carefully before I act.","I think about the consequences of my behavior before I take action."] },
+    "SELF-REGULATION": { task:{name:"The Distraction Filter", prompt:"While studying online, a notification pops up. Do you click it immediately or ignore it until your study timer ends?", options:["Click it immediately.","Ignore it until your study timer ends." ] }, questions:["If I want something, I can't wait.","I sometimes lose my temper.","I am able to control my anger really well.","I have a lot of patience."] },
+
+    "APPRECIATION OF BEAUTY AND EXCELLENCE": { task:{name:"The Awe Moment", prompt:"You see an incredibly detailed photo of a nebula. Do you save it and move on, or spend time reading about how it was captured?", options:["Save it and move on quickly.","Spend time reading about the science of how it was captured."] }, questions:["When I see beautiful scenery, I stop and enjoy it for a while.","I often notice beautiful things around me.","I feel better when I see beautiful pictures or listen to great music.","I love beautiful things."] },
+    "GRATITUDE": { task:{name:"The Thank You Text", prompt:"Your friend does you a small, unexpected favor. Do you text 'thx' or write a genuine, specific thank you message?", options:["Text 'thx' quickly.","Write a genuine, specific thank you message."] }, questions:["I often don't feel thankful.","I can find many things to be thankful for in my life.","I am a thankful person.","I often feel lucky for things in my life."] },
+    "HOPE": { task:{name:"The Setback", prompt:"You fail a test despite studying hard. Your next thought is:", options:["'I need a new study strategy.'","'I will never understand this subject.'"] }, questions:["I believe that things will always work out no matter how difficult they seem now.","I will achieve my goals.","Even when things look bad, I stay hopeful.","I know I can get through bad times."] },
+    "HUMOR": { task:{name:"The Light Moment", prompt:"A tense situation arises in class. Do you make a light joke to ease tension or stay serious?", options:["Crack a light, inclusive joke.","Stay serious to respect the moment."] }, questions:["Making people laugh is something I am good at.","People say that I am funny.","I can easily bring smiles to people's faces.","I enjoy telling people funny stories and jokes."] },
+    "SPIRITUALITY": { task:{name:"The Quiet Moment", prompt:"You have a moment of quiet. Do you use it to reflect on your beliefs or just scroll your phone?", options:["Reflect and connect to my beliefs.","Scroll my phone to pass the time."] }, questions:["I feel a powerful love for people, even people I don’t know or just see on the street.","I think there are hidden forces in nature that shape my life.","I think there is something powerful I can’t see but I know is there that helps me when times are hard.","When people die, a part of them lives on forever.","I am on a path to discover a higher truth and my place in it.","I feel a relationship with some power in the world that gives me a deep sense of direction."] }
+  }
+};
+
+/* ================= Supabase config (use window.supabase via UMD) ================= */
+/* Values you provided are embedded here */
+const SUPABASE_URL = "https://rnjzqrmmpyxutkwriggo.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJuanpxcm1tcHl4dXRrd3JpZ2dvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjMxMzQ5NzgsImV4cCI6MjA3ODcxMDk3OH0.B5G8MbwrRw5FMl8TBLWMrGzjeJatd6mG0yGfNd3ybN8";
+/* Use a distinct local name so we do not shadow the global 'supabase' */
+const supa = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+/* ================= Remote backend functions (use 'supa') ================= */
+async function pushSubmissionRemote(sub){
+  const row = {
+    id: sub.id,
+    participant_name: sub.participant.name,
+    enrollment: sub.participant.enroll,
+    strength: sub.strength,
+    timestamp: new Date(sub.timestamp).toISOString(),
+    task_choice: sub.taskChoice,
+    ratings: sub.ratings,
+    scores: sub.scores
+  };
+  const { data, error } = await supa.from('csa_submissions').insert([row]);
+  if (error){ console.error('Supabase insert error', error); throw error; }
+  return data;
+}
+async function fetchSubmissionsRemote(){
+  const { data, error } = await supa.from('csa_submissions').select('*').order('timestamp', { ascending: false });
+  if (error){ console.error('Supabase fetch error', error); return []; }
+  return data.map(r=>({
+    id: r.id,
+    participant: { name: r.participant_name, enroll: r.enrollment },
+    strength: r.strength,
+    timestamp: new Date(r.timestamp).getTime(),
+    taskChoice: r.task_choice,
+    ratings: r.ratings || {},
+    scores: r.scores || {}
+  }));
+}
+async function clearRemoteStore(){ const { error } = await supa.from('csa_submissions').delete().neq('id',''); if (error) console.error('Supabase clear error', error); }
+
+/* ================= UI state ================= */
+const content = document.getElementById('content-area');
+const loginModal = document.getElementById('login-modal');
+let pendingStrengthKey = null;
+let currentParticipant = null;
+
+/* ================= Navigation binding ================= */
+function bindSidebarNav(){
+  document.querySelectorAll('#virtue-nav [data-view]').forEach(btn=>{
+    const clone = btn.cloneNode(true);
+    btn.parentNode.replaceChild(clone, btn);
+  });
+  document.querySelectorAll('#virtue-nav [data-view]').forEach(btn=>{
+    btn.addEventListener('click', ()=> {
+      const view = btn.getAttribute('data-view');
+      if (view === 'dashboard') showDashboard();
+      else showVirtue(view);
+    });
+  });
+}
+
+/* ================= Dashboard ================= */
+async function showDashboard(){
+  document.querySelectorAll('#virtue-nav .nav-link').forEach(b=>b.classList.remove('bg-blue-50','text-blue-800'));
+  document.querySelector('[data-view="dashboard"]').classList.add('bg-blue-50','text-blue-800');
+  const subs = await fetchSubmissionsRemote();
+  const total = subs.length;
+  content.innerHTML = `
+    <section>
+      <div class="flex items-start justify-between">
+        <div>
+          <h2 class="text-2xl font-semibold mb-2">Dashboard Overview</h2>
+          <p class="mb-4 text-sky-700">High-level breakdown of Virtues and number of strengths under each virtue.</p>
+        </div>
+        <div class="text-sm text-sky-600">Stored submissions: <strong>${total}</strong></div>
+      </div>
+
+      <div class="chart-container bg-white p-4 rounded-lg shadow-sm mb-6"><canvas id="virtueChart" role="img"></canvas></div>
+
+      <div class="grid md:grid-cols-3 gap-4 mb-6">
+        <div class="bg-white p-4 rounded-lg shadow-sm">
+          <h3 class="font-semibold mb-2">Methodology</h3>
+          <p class="text-sm text-sky-600">This explorer presents the assessment structure: Virtues → Strengths → Components.</p>
+        </div>
+        <div class="bg-white p-4 rounded-lg shadow-sm">
+          <h3 class="font-semibold mb-2">Tips</h3>
+          <ul class="text-sm text-sky-600 list-disc pl-5">
+            <li>Use the sidebar to filter by virtue.</li>
+            <li>Click a strength card to sign in and begin.</li>
+          </ul>
+        </div>
+        <div class="bg-white p-4 rounded-lg shadow-sm">
+          <h3 class="font-semibold mb-2">Responses</h3>
+          <p class="text-sm text-sky-600 mb-3">Stored remotely; open Responses to download CSVs.</p>
+          <button id="open-responses" class="bg-blue-600 text-white px-3 py-2 rounded-md">Open Responses</button>
+        </div>
+      </div>
+    </section>
+  `;
+  renderVirtueChart();
+  document.getElementById('open-responses').addEventListener('click', showResponsesTab);
+}
+function renderVirtueChart(){
+  const labels = Object.keys(ASSESSMENT_FRAMEWORK.VIRTUES);
+  const data = labels.map(l => ASSESSMENT_FRAMEWORK.VIRTUES[l].count);
+  const ctx = document.getElementById('virtueChart').getContext('2d');
+  if (window._virtueChart) window._virtueChart.destroy();
+  window._virtueChart = new Chart(ctx, {
+    type: 'bar',
+    data: { labels, datasets:[{ label:'Number of strengths', data, backgroundColor:labels.map(()=> 'rgba(14,165,233,0.9)'), borderColor: labels.map(()=> 'rgba(3,105,161,1)'), borderWidth:1 }] },
+    options: { responsive:true, maintainAspectRatio:false, scales:{ y:{ beginAtZero:true, precision:0 } }, plugins:{ legend:{ display:false } } }
+  });
+}
+
+/* ================= Responses tab ================= */
+async function showResponsesTab(){
+  const subs = await fetchSubmissionsRemote();
+  document.querySelectorAll('#virtue-nav .nav-link').forEach(b=>b.classList.remove('bg-blue-50','text-blue-800'));
+  document.querySelector('[data-view="dashboard"]').classList.add('bg-blue-50','text-blue-800');
+  content.innerHTML = `
+    <section>
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-2xl font-semibold">Responses (backend)</h2>
+        <div class="flex items-center gap-2">
+          <button id="download-tasks" class="bg-sky-700 text-white px-3 py-1 rounded">Download tasks.csv</button>
+          <button id="download-ratings" class="bg-sky-700 text-white px-3 py-1 rounded">Download ratings.csv</button>
+          <button id="download-combined" class="bg-sky-700 text-white px-3 py-1 rounded">Download combined.csv</button>
+          <button id="clear-store" class="text-sm text-red-600">Clear all</button>
+        </div>
+      </div>
+      <div class="bg-white p-4 rounded shadow-sm">
+        <p class="text-sm text-sky-600 mb-2">Total submissions: <strong>${subs.length}</strong></p>
+        <table class="w-full text-sm border-collapse">
+          <thead><tr class="text-left text-sky-700 border-b"><th class="py-2">Timestamp</th><th>Participant</th><th>Strength</th><th>Task choice</th><th>Ratings (sum)</th></tr></thead>
+          <tbody id="responses-preview"></tbody>
+        </table>
+      </div>
+    </section>
+  `;
+  const tbody = document.getElementById('responses-preview');
+  subs.slice().reverse().forEach(s=>{
+    const tr = document.createElement('tr'); tr.className='border-b';
+    const date = new Date(s.timestamp).toLocaleString();
+    const part = `${escapeHtml(s.participant.name)} (ENR:${escapeHtml(s.participant.enroll)})`;
+    const ratingsSum = (s.scores && s.scores.sum) ? s.scores.sum : '';
+    tr.innerHTML = `<td class="py-2">${escapeHtml(date)}</td><td>${part}</td><td>${escapeHtml(s.strength)}</td><td>${escapeHtml(s.taskChoice)}</td><td>${escapeHtml(ratingsSum)}</td>`;
+    tbody.appendChild(tr);
+  });
+  document.getElementById('download-tasks').addEventListener('click', ()=> downloadCsvFromRows('tasks', subs));
+  document.getElementById('download-ratings').addEventListener('click', ()=> downloadCsvFromRows('ratings', subs));
+  document.getElementById('download-combined').addEventListener('click', ()=> downloadCsvFromRows('combined', subs));
+  document.getElementById('clear-store').addEventListener('click', async ()=>{ if (!confirm('Clear all stored responses?')) return; await clearRemoteStore(); showResponsesTab(); });
+}
+function downloadCsvFromRows(kind, subs){
+  if (!subs || subs.length===0){ alert('No submissions available'); return; }
+  const maxQ = subs.reduce((m,s)=> Math.max(m, Object.keys(s.ratings||{}).length), 0);
+  let headers=[], rows=[];
+  if (kind==='tasks'){
+    headers=['submission_id','timestamp','participant_name','enrollment','strength','taskChoice'];
+    rows = subs.map(s=>[s.id,s.timestamp,s.participant.name,s.participant.enroll,s.strength,s.taskChoice]);
+  } else if (kind==='ratings'){
+    const qCols=[]; for(let i=1;i<=maxQ;i++) qCols.push('q'+i);
+    headers=['submission_id','timestamp','participant_name','enrollment','strength',...qCols,'sum','mean'];
+    rows = subs.map(s=>{ const qVals=[]; for(let i=1;i<=maxQ;i++) qVals.push(s.ratings&&s.ratings['q'+i]!==undefined? s.ratings['q'+i] : ''); return [s.id,s.timestamp,s.participant.name,s.participant.enroll,s.strength,...qVals,(s.scores?s.scores.sum:''),(s.scores?s.scores.mean:'')]; });
+  } else {
+    const qCols=[]; for(let i=1;i<=maxQ;i++) qCols.push('q'+i);
+    headers=['submission_id','timestamp','participant_name','enrollment','strength','taskChoice',...qCols,'sum','mean'];
+    rows = subs.map(s=>{ const qVals=[]; for(let i=1;i<=maxQ;i++) qVals.push(s.ratings&&s.ratings['q'+i]!==undefined? s.ratings['q'+i] : ''); return [s.id,s.timestamp,s.participant.name,s.participant.enroll,s.strength,s.taskChoice,...qVals,(s.scores?s.scores.sum:''),(s.scores?s.scores.mean:'')]; });
+  }
+  const csvLines=[headers.map(escapeCsvCell).join(',')]; rows.forEach(r=> csvLines.push(r.map(escapeCsvCell).join(',')));
+  const blob = new Blob([csvLines.join('\n')], { type:'text/csv;charset=utf-8;' });
+  const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = kind + '.csv';
+  document.body.appendChild(link); link.click(); document.body.removeChild(link); URL.revokeObjectURL(link.href);
+}
+
+/* ================= Virtue / Assessment flows ================= */
+function clearActiveNav(){ document.querySelectorAll('#virtue-nav .nav-link').forEach(b=>b.classList.remove('bg-blue-50','text-blue-800')); }
+function showVirtue(virtueKey){
+  clearActiveNav(); const btn = document.querySelector('[data-view="'+virtueKey+'"]'); if (btn) btn.classList.add('bg-blue-50','text-blue-800');
+  const virtue = ASSESSMENT_FRAMEWORK.VIRTUES[virtueKey]; if (!virtue){ content.innerHTML=`<p class="text-sky-700">Virtue not found.</p>`; return; }
+  content.innerHTML = `
+    <section>
+      <div class="flex items-start justify-between">
+        <h2 class="text-2xl font-semibold mb-4">${escapeHtml(virtueKey)}</h2>
+        <button id="back-dashboard" class="text-sm text-blue-800">← Back to Dashboard</button>
+      </div>
+      <p class="mb-4 text-sky-700">Click a strength to start its assessment (sign-in required).</p>
+      <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4" id="strength-list"></div>
+    </section>
+  `;
+  document.getElementById('back-dashboard').addEventListener('click', showDashboard);
+  const list = document.getElementById('strength-list');
+  virtue.strengths.forEach(str=>{
+    const card = document.createElement('button'); card.className='card bg-white p-4 rounded-lg shadow-sm text-left hover:shadow-md'; card.type='button';
+    card.innerHTML = `<h3 class="font-semibold mb-1 text-blue-800">${escapeHtml(str)}</h3>`;
+    card.addEventListener('click', ()=> openLoginForStrength(str));
+    list.appendChild(card);
+  });
+}
+function openLoginForStrength(strKey){
+  pendingStrengthKey = strKey; loginModal.classList.remove('hidden'); loginModal.classList.add('flex');
+  const nameEl = document.getElementById('login-name'), enrollEl = document.getElementById('login-enroll');
+  if (currentParticipant){ nameEl.value=currentParticipant.name; enrollEl.value=currentParticipant.enroll; } else { nameEl.value=''; enrollEl.value=''; }
+  nameEl.focus(); nameEl.oninput = function(){ const pos=this.selectionStart; this.value=this.value.toUpperCase(); this.setSelectionRange(pos,pos); };
+}
+document.getElementById('login-cancel').addEventListener('click', ()=>{ pendingStrengthKey=null; loginModal.classList.add('hidden'); loginModal.classList.remove('flex'); });
+document.getElementById('login-form').addEventListener('submit', function(e){ e.preventDefault();
+  const name = document.getElementById('login-name').value.trim().toUpperCase(); const enroll = document.getElementById('login-enroll').value.trim();
+  if (!name||!enroll){ alert('Please provide both Name and Enrollment Number.'); return; }
+  currentParticipant = { name, enroll }; loginModal.classList.add('hidden'); loginModal.classList.remove('flex'); const s = pendingStrengthKey; pendingStrengthKey=null; if (s) showAssessmentForStrength(s);
+});
+
+function ratingLabel(v){ if(v===5) return "Very Much Like Me"; if(v===4) return "Mostly Like Me"; if(v===3) return "Somewhat Like Me"; if(v===2) return "A Little Like Me"; return "Not Like Me At All"; }
+function renderTaskOptionsHtml(options){ return options.map((opt,i)=>`<button type="button" class="option-btn w-full text-left p-3 rounded border border-sky-100 bg-white" data-opt-index="${i}">${escapeHtml(opt)}</button>`).join('') + `<input type="hidden" id="taskChoice" required /><div id="task-error" class="text-xs text-red-600 mt-2 hidden">Please choose an option.</div>`; }
+function renderQuestionHtml(idx,q){ return `<div class="mt-3"><div class="text-sm text-sky-800 font-medium">${idx}. ${escapeHtml(q)}</div><div class="mt-2 grid grid-cols-5 gap-2 text-xs" role="radiogroup">${[5,4,3,2,1].map(r=>`<label class="inline-flex flex-col items-center gap-1 bg-sky-50 p-2 rounded border border-sky-100"><input type="radio" name="q${idx}" value="${r}" required><span class="text-sky-700">${r}</span><span class="text-[10px] text-sky-600">${escapeHtml(ratingLabel(r))}</span></label>`).join('')}</div></div>`; }
+
+async function showAssessmentForStrength(strKey){
+  const sd = ASSESSMENT_FRAMEWORK.STRENGTHS[strKey]; if (!sd){ content.innerHTML=`<p class="text-sky-700">Strength assessment unavailable.</p>`; return; }
+  content.innerHTML = `
+    <section>
+      <div class="flex items-start justify-between">
+        <h2 class="text-2xl font-semibold mb-4">${escapeHtml(strKey)} — Assessment</h2>
+        <div><button id="back-to-virtue" class="text-sm text-blue-800 mr-4">← Back</button><button id="end-assessment" class="text-sm text-sky-600">Exit</button></div>
+      </div>
+      <div class="grid md:grid-cols-2 gap-6">
+        <div class="bg-white p-5 rounded-lg shadow-sm">
+          <h3 class="text-lg font-medium text-blue-800">Task</h3>
+          <div class="mt-3 text-sky-700"><div class="font-semibold">${escapeHtml(sd.task.name)}</div><div class="mt-2 text-sm">${escapeHtml(sd.task.prompt)}</div><div id="task-options" class="mt-3">${renderTaskOptionsHtml(sd.task.options||[])}</div></div>
+        </div>
+        <div class="bg-white p-5 rounded-lg shadow-sm">
+          <h3 class="text-lg font-medium text-blue-800">Rate yourself</h3>
+          <form id="self-report-form" class="mt-3">${sd.questions.map((q,i)=>renderQuestionHtml(i+1,q)).join('')}<div class="mt-4 flex items-center gap-3"><button type="submit" class="bg-blue-600 text-white px-4 py-2 rounded-md">Submit</button><button type="button" id="reset-answers" class="text-sm text-sky-600">Reset</button></div></form>
+        </div>
+      </div>
+    </section>
+  `;
+  // attach task option handlers
+  document.querySelectorAll('#task-options .option-btn').forEach(btn=>{
+    btn.addEventListener('click', ()=> {
+      document.getElementById('task-error').classList.add('hidden');
+      document.querySelectorAll('#task-options .option-btn').forEach(b=>b.classList.remove('selected'));
+      btn.classList.add('selected');
+      const idx = Number(btn.getAttribute('data-opt-index'));
+      document.getElementById('taskChoice').value = sd.task.options[idx];
+    });
+  });
+  document.getElementById('back-to-virtue').addEventListener('click', ()=>{ const vk=findVirtueByStrength(strKey); if (vk) showVirtue(vk); else showDashboard(); });
+  document.getElementById('end-assessment').addEventListener('click', showDashboard);
+
+  document.getElementById('self-report-form').addEventListener('submit', async function(e){
+    e.preventDefault();
+    const taskChoice = document.getElementById('taskChoice').value || '';
+    if (!taskChoice){ document.getElementById('task-error').classList.remove('hidden'); return; }
+    const ratings={}; sd.questions.forEach((q,i)=>{ const sel = this.querySelector(`input[name="q${i+1}"]:checked`); ratings['q'+(i+1)] = sel ? Number(sel.value) : null; });
+    const numericVals = Object.values(ratings).filter(v=>typeof v==='number'); const sum = numericVals.reduce((a,b)=>a+(b||0),0); const mean = numericVals.length ? +(sum / numericVals.length).toFixed(2) : '';
+    const submission = { id: uuidv4(), participant: currentParticipant?{name:currentParticipant.name,enroll:currentParticipant.enroll}:{name:'UNKNOWN',enroll:''}, strength: strKey, timestamp: Date.now(), taskChoice, ratings, scores:{sum,mean} };
+    try { await pushSubmissionRemote(submission); } catch(err){ alert('Failed to save submission. Check console.'); return; }
+    content.innerHTML = `<div class="bg-white p-6 rounded-lg shadow-sm"><h3 class="text-xl font-semibold text-blue-800">Thank you</h3><p class="mt-3 text-sky-700">Your responses for <strong>${escapeHtml(strKey)}</strong> have been recorded.</p><div class="mt-4"><button id="back-to-dashboard" class="bg-blue-600 text-white px-4 py-2 rounded-md">Back to Dashboard</button></div></div>`;
+    document.getElementById('back-to-dashboard').addEventListener('click', showDashboard);
+  });
+
+  document.getElementById('reset-answers').addEventListener('click', ()=>{
+    const form = document.getElementById('self-report-form'); form.reset(); const hidden = document.getElementById('taskChoice'); if (hidden) hidden.value=''; document.querySelectorAll('#task-options .option-btn').forEach(b=>b.classList.remove('selected')); document.getElementById('task-error').classList.add('hidden');
+  });
+}
+
+function findVirtueByStrength(str){ for(const vk of Object.keys(ASSESSMENT_FRAMEWORK.VIRTUES)) if(ASSESSMENT_FRAMEWORK.VIRTUES[vk].strengths.includes(str)) return vk; return null; }
+
+/* ================= Initialize ================= */
+bindSidebarNav(); showDashboard();
+document.addEventListener('keydown', (e)=>{ if ((e.key==='Enter'||e.key===' ') && document.activeElement && document.activeElement.classList.contains('card')){ e.preventDefault(); document.activeElement.click(); }});
+</script>
+</body>
+</html>
